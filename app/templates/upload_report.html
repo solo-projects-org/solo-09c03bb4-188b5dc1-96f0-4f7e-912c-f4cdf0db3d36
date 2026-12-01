@@ -7,6 +7,11 @@
     （也接受中文表头：卷面题号, 卷面选项, 作答人数）。
     任一卷面题在当前对照表中找不到对应项时，整笔退回，对照与统计均不改动；每次报送成功都会发布一个新版本。
   </p>
+  <p class="warn" style="margin:0 0 12px">
+    若该考点+卷型已在<a href="/roster">名册录入 / 核对</a>页配置名册，报送还会自动核对：
+    名册实到总数 vs 选做题各题选项人数之和；总数相等时再检验每人能否分入合资格题。
+    核对不通过同样整笔退回，旧报送、名册与汇总保持不变。
+  </p>
   <form id="f">
     <div class="row">
       <label>考点：<input name="site" required placeholder="如 site01"></label>
@@ -18,6 +23,21 @@
   <div id="out" style="display:none"></div>
 </div>
 <script>
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function rosterDetail(check){
+  if(!check) return "";
+  let h = "";
+  if(check.reason==="total_mismatch"){
+    h = `<div style="margin-top:8px"><b>双方总数：</b>名册实到 <b>${check.roster_total}</b> 人 ｜ `
+      + `报送选作合计 <b>${check.report_total}</b> 人。</div>`;
+  } else if(check.reason==="partition_failed"){
+    h = `<table style="margin-top:8px"><thead><tr><th>题组</th><th>作答人数</th><th>合资格人数（去重）</th><th>超出</th></tr></thead><tbody>`
+      + (check.violations||[]).map(v=>`<tr style="background:#fff1f0"><td>${v.questions.map(q=>"题 "+esc(q)).join("、")}</td>`
+        + `<td><b>${v.reported}</b></td><td><b>${v.eligible}</b></td><td>${v.excess}</td></tr>`).join("")
+      + `</tbody></table>`;
+  }
+  return h;
+}
 document.getElementById('f').addEventListener('submit', async function (e) {
   e.preventDefault();
   const out = document.getElementById('out');
@@ -29,10 +49,15 @@ document.getElementById('f').addEventListener('submit', async function (e) {
     const j = await r.json();
     if (r.ok && j.ok) {
       out.className = 'ok';
-      out.textContent = '成功：报送编号 r' + j.report_id + '，已发布汇总版本 v' + j.version_id;
+      out.innerHTML = '成功：报送编号 r' + j.report_id + '，已发布汇总版本 v' + j.version_id
+        + (j.roster_check && j.roster_check.ok
+           ? `<br>名册核对通过：两边总数均为 ${j.roster_check.roster_total} 人，已生成可行分配。`
+           : '');
     } else {
       out.className = 'err';
-      out.textContent = '已整笔退回，对照与统计均未改动：\n' + (j.errors || ['未知错误']).join('\n');
+      out.innerHTML = '已整笔退回，对照、名册与统计均未改动：\n'
+        + esc((j.errors || ['未知错误']).join('\n'))
+        + rosterDetail(j.roster_check);
     }
   } catch (err) {
     out.className = 'err';

@@ -12,6 +12,8 @@ def create_app(test_config=None):
         ),
         # 仅用于演示/测试“更换对照后重算期间，其他卷型补报可先发布”：人为拉长换表重算耗时。
         MAPPING_RECOMPUTE_DELAY_SECONDS=float(os.environ.get("MAPPING_RECOMPUTE_DELAY_SECONDS", "0")),
+        # 仅用于演示/测试“名册校验期间其他考点仍可报送发布”：人为拉长名册核对耗时。
+        ROSTER_CHECK_DELAY_SECONDS=float(os.environ.get("ROSTER_CHECK_DELAY_SECONDS", "0")),
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
     )
     if test_config:

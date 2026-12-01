@@ -13,10 +13,14 @@
       <tr>
         <td>v{{ v.id }}</td>
         <td>{{ v.created_at }}</td>
-        <td>{{ "考点报送" if v.trigger_type == "submission" else "更换对照表" }}</td>
+        <td>{{ {"submission": "考点报送", "mapping": "更换对照表", "joint_submission": "名册+报送联合提交"}.get(v.trigger_type, v.trigger_type) }}</td>
         <td>
           {% if v.trigger_type == "submission" %}
             考点 {{ v.trigger_detail.site }} ｜ 卷型 {{ v.trigger_detail.paper_type }} ｜ 报送 r{{ v.trigger_detail.report_id }}
+            {% if v.trigger_detail.roster_check %}<span class="chip" style="background:#f6ffed;border-color:#b7eb8f">名册核对通过</span>{% endif %}
+          {% elif v.trigger_type == "joint_submission" %}
+            考点 {{ v.trigger_detail.site }} ｜ 卷型 {{ v.trigger_detail.paper_type }} ｜ 名册 #{{ v.trigger_detail.roster_id }} ｜ 报送 r{{ v.trigger_detail.report_id }}
+            <span class="chip" style="background:#f6ffed;border-color:#b7eb8f">联合生效·核对通过</span>
           {% else %}
             卷型 {{ v.trigger_detail.paper_type }} ｜ 对照版本 m{{ v.trigger_detail.mapping_version_id }}
           {% endif %}

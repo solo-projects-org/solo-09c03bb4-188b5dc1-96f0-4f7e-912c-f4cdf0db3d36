@@ -3,9 +3,57 @@
 <div class="card">
   <h2 style="margin-top:0">版本 v{{ version["id"] }}</h2>
   <p class="muted">
-    发布时间 {{ version["created_at"] }} ｜ 触发：{{ "考点报送" if version["trigger_type"] == "submission" else "更换对照表" }}
+    发布时间 {{ version["created_at"] }} ｜ 触发：{{ {"submission": "考点报送", "mapping": "更换对照表", "joint_submission": "名册+报送联合提交"}.get(version["trigger_type"], version["trigger_type"]) }}
     （{{ trigger }}）｜ <a href="/versions/{{ version['id'] }}/download">下载本版汇总 CSV</a>
   </p>
+  {% if trigger.roster_check %}
+  {% set rc = trigger.roster_check %}
+  <div class="ok" style="white-space:normal">
+    <strong>本版名册核对留档：</strong>
+    {% if rc.reason == "ok" %}
+      核对通过：名册实到 <b>{{ rc.roster_total }}</b> 人 ＝ 报送选作 <b>{{ rc.report_total }}</b> 人，
+      已构造可行分配。
+    {% else %}
+      核对结果：{{ rc.reason }}
+    {% endif %}
+  </div>
+  <table>
+    <thead><tr><th>选做题题号</th><th>报送作答人数（选项之和）</th><th>去重资格人数</th></tr></thead>
+    <tbody>
+      {% for q, n in rc.question_counts.items() %}
+      <tr><td>题 {{ q }}</td><td>{{ n }}</td><td>{{ rc.question_eligible.get(q, 0) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if rc.violations %}
+  <div class="err" style="white-space:normal">
+    <strong>违例题组：</strong>
+    <table>
+      <thead><tr><th>题组</th><th>作答人数</th><th>合资格人数</th><th>超出</th></tr></thead>
+      <tbody>
+        {% for v in rc.violations %}
+        <tr><td>{{ v.questions | join("、") }}</td><td>{{ v.reported }}</td><td>{{ v.eligible }}</td><td>{{ v.excess }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if rc.allocation and rc.allocation.matrix_rows %}
+  <h3>名册分配（类别 → 题，人数）</h3>
+  <table>
+    <thead><tr><th>报名类别（实到）</th>
+      {% for q in rc.question_counts.keys() %}<th>题 {{ q }}</th>{% endfor %}
+    </tr></thead>
+    <tbody>
+      {% for row in rc.allocation.matrix_rows %}
+      <tr><td>{{ row.category }}（{{ row.attendance }}）</td>
+        {% for q in rc.question_counts.keys() %}<td>{{ row.assign.get(q, 0) or "—" }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endif %}
   <h3>汇总时各卷型状态</h3>
   <table>
     <thead><tr><th>卷型</th><th>对照版本</th><th>重算时间（UTC）</th></tr></thead>

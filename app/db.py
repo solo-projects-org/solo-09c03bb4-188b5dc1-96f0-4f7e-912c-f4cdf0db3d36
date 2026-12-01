@@ -64,11 +64,49 @@ CREATE TABLE IF NOT EXISTS paper_state (
 CREATE TABLE IF NOT EXISTS versions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at     TEXT NOT NULL,
-    trigger_type   TEXT NOT NULL,           -- 'submission' | 'mapping'
+    trigger_type   TEXT NOT NULL,           -- 'submission' | 'mapping' | 'joint_submission'
     trigger_detail TEXT NOT NULL,           -- JSON
     csv_text       TEXT NOT NULL,
     meta_json      TEXT NOT NULL,
     warnings_json  TEXT NOT NULL DEFAULT '[]'
+);
+-- 教研员按考点+卷型录入的选做题名册（整表更换，历史留档）。
+-- elective_json：至多 10 道选做题的卷面题号（与报送 CSV 的 paper_qno 同口径），有序。
+CREATE TABLE IF NOT EXISTS rosters (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    site           TEXT NOT NULL,
+    paper_type     TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    source         TEXT NOT NULL DEFAULT 'form',  -- 'json' | 'form_json' | 'csv' | 'joint'
+    filename       TEXT,
+    elective_json  TEXT NOT NULL DEFAULT '[]',
+    payload_json   TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS roster_categories (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    roster_id    INTEGER NOT NULL REFERENCES rosters(id),
+    category     TEXT NOT NULL,             -- 报名类别
+    attendance   INTEGER NOT NULL,          -- 该类别实到人数
+    questions_json TEXT NOT NULL DEFAULT '[]'  -- 该类别可答题号（选做题卷面题号子集）
+);
+-- 同一考点同一卷型只有一行：指向最后生效的名册（更换即整表替换）。
+CREATE TABLE IF NOT EXISTS effective_rosters (
+    site       TEXT NOT NULL,
+    paper_type TEXT NOT NULL,
+    roster_id  INTEGER NOT NULL REFERENCES rosters(id),
+    PRIMARY KEY (site, paper_type)
+);
+-- 名册-报送核对留档（仅记录通过的核对；失败核对整体回滚、不落业务数据）。
+CREATE TABLE IF NOT EXISTS roster_checks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    site        TEXT NOT NULL,
+    paper_type  TEXT NOT NULL,
+    roster_id   INTEGER REFERENCES rosters(id),
+    report_id   INTEGER REFERENCES reports(id),
+    mode        TEXT NOT NULL,              -- 'roster_only' | 'report_only' | 'joint'
+    ok          INTEGER NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at  TEXT NOT NULL
 );
 """
 

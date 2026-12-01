@@ -158,11 +158,10 @@ def replace_mapping(conn, paper_type, rows, filename):
 
 # ---------------------------------------------------------------- 考点报送
 
-def submit_report(conn, site, paper_type, rows, filename):
-    """考点报送：同一考点同一卷型整表替换。
+def validate_report_mapping(conn, paper_type, rows):
+    """校验报送行的每个卷面题/选项都在当前生效对照中；返回 mvid。
 
-    任一卷面题找不到对照即抛 ValidationError，调用方回滚——整笔退回，
-    不改对照也不改统计。须在写事务内调用。
+    任一项找不到对照即抛 ValidationError（整笔退回）。纯读校验，可在写事务内外调用。
     """
     mvid = active_mapping_id(conn, paper_type)
     if mvid is None:
@@ -184,6 +183,11 @@ def submit_report(conn, site, paper_type, rows, filename):
         raise ValidationError(
             [f"卷面题号{q} 选项{o} 在当前对照表中找不到对应项" for q, o in unmapped]
         )
+    return mvid
+
+
+def insert_report(conn, site, paper_type, rows, filename):
+    """插入一笔报送并把 effective_reports 指向它（整表替换）。须在写事务内调用。"""
     cur = conn.execute(
         "INSERT INTO reports (site, paper_type, submitted_at, filename)"
         " VALUES (?, ?, ?, ?)",
@@ -200,6 +204,17 @@ def submit_report(conn, site, paper_type, rows, filename):
         " ON CONFLICT (site, paper_type) DO UPDATE SET report_id = excluded.report_id",
         (site, paper_type, rid),
     )
+    return rid
+
+
+def submit_report(conn, site, paper_type, rows, filename):
+    """考点报送：同一考点同一卷型整表替换。
+
+    任一卷面题找不到对照即抛 ValidationError，调用方回滚——整笔退回，
+    不改对照也不改统计。须在写事务内调用。返回 (rid, mvid)。
+    """
+    mvid = validate_report_mapping(conn, paper_type, rows)
+    rid = insert_report(conn, site, paper_type, rows, filename)
     return rid, mvid
 
 

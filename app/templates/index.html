@@ -4,7 +4,7 @@
   <h2 style="margin-top:0">最新汇总{% if version %}（版本 v{{ version["id"] }}）{% endif %}</h2>
   {% if version %}
   <p class="muted">
-    发布时间 {{ version["created_at"] }} ｜ 触发：{{ "考点报送" if version["trigger_type"] == "submission" else "更换对照表" }}
+    发布时间 {{ version["created_at"] }} ｜ 触发：{{ {"submission": "考点报送", "mapping": "更换对照表", "joint_submission": "名册+报送联合提交"}.get(version["trigger_type"], version["trigger_type"]) }}
     ｜ <a href="/versions/{{ version['id'] }}">查看详情</a>
     ｜ <a href="/versions/{{ version['id'] }}/download">下载本版汇总 CSV</a>
   </p>
@@ -21,6 +21,29 @@
     <li>卷型 {{ w.paper_type }} ｜ 考点 {{ w.site }} ｜ 卷面题号 {{ w.paper_qno }} 选项 {{ w.paper_option }}（{{ w.count }} 人）</li>
     {% endfor %}
   </ul>
+</div>
+{% endif %}
+
+{% if rosters %}
+<div class="card">
+  <h3 style="margin-top:0">已配置名册的考点 / 卷型（{{ rosters|length }}）</h3>
+  <table>
+    <thead><tr><th>考点</th><th>卷型</th><th>名册</th><th>选做题数</th><th>报名类别数</th><th>录入时间（UTC）</th><th>操作</th></tr></thead>
+    <tbody>
+      {% for r in rosters %}
+      <tr>
+        <td>{{ r.site }}</td>
+        <td>{{ r.paper_type }}</td>
+        <td>#{{ r.roster_id }}（{{ r.source }}）</td>
+        <td>{{ r.elective_count }}</td>
+        <td>{{ r.category_count }}</td>
+        <td>{{ r.created_at }}</td>
+        <td><a href="/roster?site={{ r.site|urlencode }}&paper_type={{ r.paper_type|urlencode }}">录入/核对</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted" style="margin-bottom:0">名册按考点+卷型整表更换；报送时自动做总数与合资格分配核对。</p>
 </div>
 {% endif %}
 

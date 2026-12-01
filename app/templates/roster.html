@@ -1,0 +1,453 @@
+{% extends "base.html" %}
+{% block title %}名册录入 / 核对 · 统考平台{% endblock %}
+{% block content %}
+<style>
+  .eq-row,.cat-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  .eq-row input{width:110px}
+  .cat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 12px;margin:6px 0}
+  .cat-grid label{display:flex;gap:6px;align-items:center;font-size:13px;background:#f0f4f9;border:1px solid #dde5ef;border-radius:6px;padding:3px 8px;cursor:pointer}
+  .cat-head{display:grid;grid-template-columns:180px 130px 1fr 60px;gap:8px;align-items:center}
+  .cat-row{display:grid;grid-template-columns:180px 130px 1fr 60px;gap:8px;align-items:start}
+  .cat-row input[type=text],.cat-row input[type=number]{width:100%;box-sizing:border-box}
+  .chip{display:inline-block;background:#eef3f8;border:1px solid #d4e0ee;border-radius:999px;padding:2px 10px;margin:2px;font-size:13px}
+  table.matrix th,table.matrix td{text-align:center}
+  table.matrix td:first-child,table.matrix th:first-child{text-align:left}
+  .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .secondary{background:#fff;color:#1f4e79;border:1px solid #1f4e79}
+  .secondary:hover{background:#eef3f8}
+  .danger{background:#b03a2e}
+  .danger:hover{background:#c0392b}
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){.two-col{grid-template-columns:1fr}.cat-head{display:none}.cat-row{grid-template-columns:1fr 1fr}}
+</style>
+
+<div class="card">
+  <h2 style="margin-top:0">选做题名册录入与核对</h2>
+  <p class="muted">
+    按<strong>考点 + 卷型</strong>录入：至多 <strong>10</strong> 道选做题（题号与报送 CSV 的
+    <code>paper_qno</code> 同口径，即卷面题号），以及每个<strong>报名类别</strong>的实到人数和该类可答题号。
+    核对口径：报送 CSV 中每题 <code>选项人数之和</code> 为该题作答人数；名册实到总数须等于选做题报送总数；
+    总数相等时还须能把每名考生分入一道合资格的题（按类别可答范围做分配可行性检验）。
+  </p>
+  <p class="muted">
+    三种提交方式：① 只保存名册（若已有生效报送则自动核对）；② 在
+    <a href="/upload/report">考点报送</a>页单独报送（有名册时自动校验）；
+    ③ 本页下方「名册 + 报送一并提交」，通过后名册、报送与新版汇总一起生效。
+  </p>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">① 编辑名册</h3>
+  <div class="row">
+    <label>考点：<input id="site" placeholder="如 site01" style="width:140px"></label>
+    <label>卷型：<input id="paperType" placeholder="如 C" style="width:100px"></label>
+    <span class="muted" id="totalAtt"></span>
+  </div>
+
+  <h4>选做题清单（至多 10 道，卷面题号）</h4>
+  <div id="electiveList"></div>
+  <div class="row">
+    <button type="button" class="secondary" id="addElective">＋ 添加选做题</button>
+    <button type="button" class="secondary" id="fillDemo">填入示例名册</button>
+  </div>
+
+  <h4>报名类别（实到人数 + 可答题号）</h4>
+  <div class="cat-head muted" style="font-size:13px">
+    <span>报名类别</span><span>实到人数</span><span>可答题号（勾选）</span><span></span>
+  </div>
+  <div id="categoryList"></div>
+  <div class="row">
+    <button type="button" class="secondary" id="addCategory">＋ 添加报名类别</button>
+  </div>
+
+  <h4>报送 CSV（试算 / 联合提交时需要）</h4>
+  <div class="row">
+    <input type="file" id="reportFile" accept=".csv">
+    <label class="muted"><input type="checkbox" id="useCurrent" checked>
+      未选文件时，用该考点+卷型<strong>当前生效报送</strong>试算</label>
+  </div>
+
+  <div class="btns">
+    <button type="button" id="btnTrial" class="secondary">试算核对（不写入）</button>
+    <button type="button" id="btnSave">仅保存名册</button>
+    <button type="button" id="btnJoint">名册 + 报送 联合提交</button>
+  </div>
+  <div id="editOut" style="margin-top:14px"></div>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">② 查询当前生效名册及其核对结果</h3>
+  <div class="row">
+    <label>考点：<input id="qSite" style="width:140px" placeholder="如 site01"></label>
+    <label>卷型：<input id="qPt" style="width:100px" placeholder="如 C"></label>
+    <button type="button" id="btnQuery">查询</button>
+  </div>
+  <div id="currentOut"></div>
+</div>
+
+<script>
+const MAX_ELECTIVE = 10;
+const DEMO = {
+  site: "site01", paper_type: "C",
+  electives: ["6", "7", "8"],
+  categories: [
+    {name: "物理类", att: 40, qs: ["6", "7"]},
+    {name: "历史类", att: 30, qs: ["7", "8"]},
+    {name: "艺术类", att: 20, qs: ["8"]}
+  ]
+};
+let state = { electives: [], categories: [] };
+
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function loadDemo() {
+  $("site").value = DEMO.site;
+  $("paperType").value = DEMO.paper_type;
+  state = {
+    electives: DEMO.electives.slice(),
+    categories: DEMO.categories.map(c => ({name: c.name, att: c.att, qs: c.qs.slice()}))
+  };
+  renderElectives(); renderCategories(); updateTotals();
+}
+
+function renderElectives() {
+  const box = $("electiveList");
+  box.innerHTML = "";
+  state.electives.forEach((q, i) => {
+    const row = document.createElement("div");
+    row.className = "eq-row";
+    const inp = document.createElement("input");
+    inp.value = q; inp.placeholder = "题号"; inp.dataset.ei = i;
+    inp.addEventListener("input", () => {
+      state.electives[i] = inp.value;
+      renderCategoryGrids();
+    });
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "danger"; del.textContent = "删除";
+    del.style.padding = "4px 10px";
+    del.addEventListener("click", () => {
+      const removed = state.electives[i].trim();
+      state.electives.splice(i, 1);
+      state.categories.forEach(c => { c.qs = c.qs.filter(x => x !== removed); });
+      renderElectives(); renderCategories(); updateTotals();
+    });
+    row.appendChild(inp); row.appendChild(del);
+    box.appendChild(row);
+  });
+  $("addElective").disabled = state.electives.length >= MAX_ELECTIVE;
+}
+
+function renderCategoryGrids() {
+  state.categories.forEach((c, ci) => {
+    const grid = document.querySelector(`[data-grid="${ci}"]`);
+    if (!grid) return;
+    grid.innerHTML = "";
+    state.electives.map(q => q.trim()).filter(Boolean).forEach(q => {
+      const lab = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = c.qs.includes(q);
+      cb.addEventListener("change", () => {
+        if (cb.checked) { if (!c.qs.includes(q)) c.qs.push(q); }
+        else { c.qs = c.qs.filter(x => x !== q); }
+      });
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode("题 " + q));
+      grid.appendChild(lab);
+    });
+  });
+}
+
+function renderCategories() {
+  const box = $("categoryList");
+  box.innerHTML = "";
+  state.categories.forEach((c, ci) => {
+    const row = document.createElement("div");
+    row.className = "cat-row";
+
+    const name = document.createElement("input");
+    name.type = "text"; name.placeholder = "报名类别名称，如 物理类";
+    name.value = c.name;
+    name.addEventListener("input", () => { c.name = name.value; });
+
+    const att = document.createElement("input");
+    att.type = "number"; att.min = "0"; att.step = "1"; att.placeholder = "实到人数";
+    att.value = c.att;
+    att.addEventListener("input", () => { c.att = att.value; updateTotals(); });
+
+    const grid = document.createElement("div");
+    grid.className = "cat-grid"; grid.dataset.grid = ci;
+
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "danger"; del.textContent = "删除类别";
+    del.style.padding = "4px 10px";
+    del.addEventListener("click", () => {
+      state.categories.splice(ci, 1); renderCategories(); updateTotals();
+    });
+
+    row.appendChild(name); row.appendChild(att); row.appendChild(grid); row.appendChild(del);
+    box.appendChild(row);
+  });
+  renderCategoryGrids();
+  updateTotals();
+}
+
+function updateTotals() {
+  const t = state.categories.reduce((s, c) => s + (parseInt(c.att, 10) || 0), 0);
+  $("totalAtt").textContent = `名册实到合计：${t} 人 ｜ 选做题 ${state.electives.filter(q=>q.trim()).length} 道 ｜ 类别 ${state.categories.length} 个`;
+}
+
+function collectPayload() {
+  const electives = state.electives.map(q => q.trim()).filter(Boolean);
+  const categories = state.categories.map(c => ({
+    category: c.name.trim(),
+    attendance: parseInt(c.att, 10) || 0,
+    questions: c.qs.filter(q => electives.includes(q))
+  })).filter(c => c.category);
+  return {
+    site: $("site").value.trim(),
+    paper_type: $("paperType").value.trim(),
+    elective_questions: electives,
+    categories: categories
+  };
+}
+
+function qTable(check) {
+  const qs = Object.keys(check.question_counts || {});
+  if (!qs.length) return "";
+  let h = `<h4>各选做题人数对照</h4><table><thead><tr>
+    <th>卷面题号</th><th>报送作答人数（选项之和）</th><th>单题去重资格人数</th><th>差额（报送−资格）</th>
+    </tr></thead><tbody>`;
+  qs.forEach(q => {
+    const r = check.question_counts[q] || 0;
+    const e = (check.question_eligible && check.question_eligible[q]) || 0;
+    const bad = r > e;
+    h += `<tr${bad ? ' style="background:#fff1f0"' : ""}><td>题 ${esc(q)}</td><td>${r}</td><td>${e}</td><td>${r - e}</td></tr>`;
+  });
+  return h + "</tbody></table>";
+}
+
+function violationsTable(vs) {
+  if (!vs || !vs.length) return "";
+  let h = `<table><thead><tr><th>作答人数超过合资格人数的题组</th><th>组内作答人数</th>
+    <th>合资格人数（组内任一题可答者去重）</th><th>超出</th></tr></thead><tbody>`;
+  vs.forEach(v => {
+    h += `<tr style="background:#fff1f0"><td>${v.questions.map(q => "题 " + esc(q)).join("、")}</td>
+      <td><b>${v.reported}</b></td><td><b>${v.eligible}</b></td><td>${v.excess}</td></tr>`;
+  });
+  return h + "</tbody></table>";
+}
+
+function allocationBlock(check) {
+  const alloc = check.allocation;
+  if (!alloc || !alloc.matrix_rows) return "";
+  const qs = Object.keys(check.question_counts || {});
+  let h = `<h4>可行分配（系统构造的「类别 → 题」人数，合计 ${alloc.expected} 人）</h4>
+    <table class="matrix"><thead><tr><th>报名类别（实到）</th>`;
+  qs.forEach(q => { h += `<th>题 ${esc(q)}</th>`; });
+  h += `</tr></thead><tbody>`;
+  alloc.matrix_rows.forEach(row => {
+    h += `<tr><td>${esc(row.category)}（${row.attendance}）</td>`;
+    qs.forEach(q => { h += `<td>${row.assign[q] ? row.assign[q] : "—"}</td>`; });
+    h += `</tr>`;
+  });
+  h += `</tbody></table>`;
+  if (alloc.assignments && alloc.assignments.length) {
+    h += `<p class="muted">分配明细：` + alloc.assignments
+      .map(a => `${esc(a.category)} → 题${esc(a.question)}：${a.count} 人`).join("；") + `</p>`;
+  }
+  return h;
+}
+
+function checkHtml(check) {
+  if (!check) return '<p class="muted">暂无核对结果。</p>';
+  let h = `<div class="row">
+    <span class="chip">名册实到总数 <b>${check.roster_total}</b> 人</span>
+    <span class="chip">报送选作总数 <b>${check.report_total == null ? "—" : check.report_total}</b> 人</span>
+    </div>`;
+  if (check.reason === "ok") {
+    h += `<div class="ok">✅ 核对通过：两边总数均为 ${check.roster_total} 人，
+      且存在合法分配，可把每名考生计入一道合资格的题。</div>`;
+    h += qTable(check);
+    h += allocationBlock(check);
+  } else if (check.reason === "total_mismatch") {
+    h += `<div class="err">❌ 总数错报：名册侧总数 <b>${check.roster_total}</b> 人，
+      报送侧选做题总数 <b>${check.report_total}</b> 人，两边总数不同，提交已退回。<br>`
+      + esc((check.errors || []).join("\n")) + `</div>`;
+    h += qTable(check);
+  } else if (check.reason === "partition_failed") {
+    h += `<div class="err">❌ 总数相等（均为 ${check.roster_total} 人），但分配不成立：
+      以下题组的作答人数超过可答组内任一题的去重资格人数。</div>`;
+    h += violationsTable(check.violations);
+    h += qTable(check);
+  } else {
+    h += `<div class="err">${esc((check.errors || ["核对未通过"]).join("\n"))}</div>`;
+  }
+  return h;
+}
+
+function setOut(box, cls, html) {
+  box.className = cls;
+  box.style.display = "block";
+  box.innerHTML = html;
+}
+
+async function handleTrial() {
+  const out = $("editOut");
+  setOut(out, "", "试算中……");
+  const payload = collectPayload();
+  const file = $("reportFile").files[0];
+  try {
+    let r, j;
+    if (file) {
+      const fd = new FormData();
+      fd.append("roster", JSON.stringify(payload));
+      fd.append("file", file);
+      r = await fetch("/api/rosters/evaluate", {method: "POST", body: fd});
+      j = await r.json();
+    } else if ($("useCurrent").checked) {
+      r = await fetch("/api/rosters/evaluate", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({...payload, use_current_report: true})
+      });
+      j = await r.json();
+    } else {
+      setOut(out, "err", "请先选择报送 CSV 文件，或勾选「用当前生效报送试算」。");
+      return;
+    }
+    if (r.ok && j.check) {
+      setOut(out, j.check.ok ? "ok" : "err",
+        `<strong>试算结果（未写入任何数据）：</strong>${checkHtml(j.check)}`);
+    } else {
+      setOut(out, "err", "试算请求被拒绝：\n" + esc((j.errors || ["未知错误"]).join("\n")));
+    }
+  } catch (e) {
+    setOut(out, "err", "请求失败：" + esc(String(e)));
+  }
+}
+
+async function handleSave() {
+  const out = $("editOut");
+  setOut(out, "", "保存中……");
+  const payload = collectPayload();
+  try {
+    const r = await fetch("/api/rosters", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    if (r.ok && j.ok) {
+      setOut(out, "ok",
+        `✅ 名册已保存（roster #${j.roster_id}）并立即生效。${esc(j.message || "")}`
+        + (j.check ? checkHtml(j.check) : '<p class="muted">当前尚无生效报送；后续该考点报送时将按此名册校验。</p>'));
+      $("qSite").value = payload.site; $("qPt").value = payload.paper_type;
+      queryCurrent();
+    } else {
+      setOut(out, "err",
+        `❌ 名册未保存，原名册/报送/汇总保持不变：\n${esc((j.errors || ["未知错误"]).join("\n"))}`
+        + (j.roster_check ? checkHtml(j.roster_check) : ""));
+    }
+  } catch (e) {
+    setOut(out, "err", "请求失败：" + esc(String(e)));
+  }
+}
+
+async function handleJoint() {
+  const out = $("editOut");
+  const payload = collectPayload();
+  const file = $("reportFile").files[0];
+  if (!file) { setOut(out, "err", "联合提交必须选择报送 CSV 文件。"); return; }
+  setOut(out, "", "联合提交校验与写入中……");
+  try {
+    const fd = new FormData();
+    fd.append("roster", JSON.stringify(payload));
+    fd.append("file", file);
+    const r = await fetch("/api/joint-submissions", {method: "POST", body: fd});
+    const j = await r.json();
+    if (r.ok && j.ok) {
+      setOut(out, "ok",
+        `✅ 联合提交通过并一起生效：名册 #${j.roster_id} ｜ 报送 r${j.report_id} ｜ `
+        + `已发布新版汇总 <a href="/versions/${j.version_id}">v${j.version_id}</a> `
+        + `（<a href="/versions/${j.version_id}/download">下载 CSV</a>）`
+        + (j.warnings && j.warnings.length ? `<br>警告 ${j.warnings.length} 条` : "")
+        + checkHtml(j.roster_check));
+      $("qSite").value = payload.site; $("qPt").value = payload.paper_type;
+      queryCurrent();
+    } else {
+      setOut(out, "err",
+        `❌ 联合提交未通过，名册、报送、汇总均保持原状：\n${esc((j.errors || ["未知错误"]).join("\n"))}`
+        + (j.roster_check ? checkHtml(j.roster_check) : ""));
+    }
+  } catch (e) {
+    setOut(out, "err", "请求失败：" + esc(String(e)));
+  }
+}
+
+async function queryCurrent() {
+  const out = $("currentOut");
+  const site = $("qSite").value.trim();
+  const pt = $("qPt").value.trim();
+  if (!site || !pt) { out.innerHTML = '<p class="muted">请输入考点与卷型。</p>'; return; }
+  out.innerHTML = '<p class="muted">查询中……</p>';
+  try {
+    const r = await fetch(`/api/rosters/current?site=${encodeURIComponent(site)}&paper_type=${encodeURIComponent(pt)}`);
+    const j = await r.json();
+    if (!j.exists) {
+      out.className = "";
+      out.innerHTML = `<p class="warn" style="margin:0">考点 <b>${esc(site)}</b> 卷型 <b>${esc(pt)}</b> 尚未配置名册；
+        该考点报送沿用原规则（只校验对照表）。</p>`;
+      return;
+    }
+    const ro = j.roster;
+    let h = `<p>生效名册 #${ro.roster_id}（来源 ${esc(ro.source)}，${esc(ro.created_at)} UTC）
+      ｜ 选做题：${ro.elective_questions.map(q => `<span class="chip">题 ${esc(q)}</span>`).join("")}</p>`;
+    h += `<table><thead><tr><th>报名类别</th><th>实到人数</th><th>可答题号</th></tr></thead><tbody>`;
+    ro.categories.forEach(c => {
+      h += `<tr><td>${esc(c.category)}</td><td>${c.attendance}</td>
+        <td>${c.questions.map(q => `<span class="chip">题 ${esc(q)}</span>`).join("")}</td></tr>`;
+    });
+    h += `</tbody></table>`;
+    if (j.report_present) {
+      h += `<p class="muted">当前生效报送 r${j.report_id} 已载入，实时核对：</p>` + checkHtml(j.check);
+    } else {
+      h += `<p class="muted">该考点+卷型尚无生效报送（可先录名册，之后再报送）。</p>`;
+    }
+    out.className = "";
+    out.innerHTML = h;
+  } catch (e) {
+    out.className = "err"; out.textContent = "查询失败：" + e;
+  }
+}
+
+$("addElective").addEventListener("click", () => {
+  if (state.electives.length < MAX_ELECTIVE) { state.electives.push(""); renderElectives(); }
+});
+$("addCategory").addEventListener("click", () => {
+  state.categories.push({name: "", att: 0, qs: []}); renderCategories();
+});
+$("fillDemo").addEventListener("click", loadDemo);
+$("btnTrial").addEventListener("click", handleTrial);
+$("btnSave").addEventListener("click", handleSave);
+$("btnJoint").addEventListener("click", handleJoint);
+$("btnQuery").addEventListener("click", queryCurrent);
+
+// 初始化：URL 参数优先，否则填入示例名册便于一键试报。
+(function init() {
+  const params = new URLSearchParams(location.search);
+  const us = params.get("site"), up = params.get("paper_type");
+  if (us || up) {
+    $("site").value = us || ""; $("paperType").value = up || "";
+    state = { electives: ["", "", ""], categories: [] };
+    renderElectives(); renderCategories(); updateTotals();
+    $("qSite").value = us || ""; $("qPt").value = up || "";
+    if (us && up) queryCurrent();
+  } else {
+    loadDemo();
+  }
+})();
+</script>
+{% endblock %}
